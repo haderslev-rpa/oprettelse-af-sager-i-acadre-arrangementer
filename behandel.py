@@ -234,38 +234,46 @@ def _hent_sharepoint_bilag(
             "SharePoint returnerede ikke en liste med bilag."
         )
     return result
+
 def _find_ansogning_i_sharepoint(
     attachments: list[dict[str, Any]],
 ) -> str:
     """
     Finder ansøgningsbilaget blandt SharePoint-vedhæftningerne.
-    Producer-delen uploader NFOA-bilagene før ATS-itemet oprettes. Worker
-    kontrollerer derfor, at et ansøgningsbilag faktisk findes, før state 3.0
-    gemmes.
+
+    OA001.pdf er ansøgningen i SharePoint.
+    Ved import til Acadre omdøbes den til Ansøgning.pdf.
+
+    Funktionen ændrer ingen filer.
     """
+
     for attachment in attachments:
-        if not isinstance(
-            attachment,
-            dict,
-        ):
+        if not isinstance(attachment, dict):
             continue
+
         file_name = _normaliser_tekst(
             attachment.get("file_name")
             or attachment.get("name")
             or attachment.get("FileName")
         )
+
         normalized_name = (
             file_name
             .replace("ø", "oe")
             .replace("Ø", "Oe")
             .casefold()
         )
+
         if (
-            "ansøgning" in file_name.casefold()
+            file_name.casefold() == "oa001.pdf"
+            or "ansøgning" in file_name.casefold()
             or "ansoegning" in normalized_name
         ):
             return file_name
+
     return ""
+
+
 # ============================================================
 # PROCESTRIN 1.0 - ACADRESAG OPRETTET
 # ============================================================

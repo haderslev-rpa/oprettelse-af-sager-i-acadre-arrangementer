@@ -234,46 +234,38 @@ def _hent_sharepoint_bilag(
             "SharePoint returnerede ikke en liste med bilag."
         )
     return result
-
 def _find_ansogning_i_sharepoint(
     attachments: list[dict[str, Any]],
 ) -> str:
     """
     Finder ansøgningsbilaget blandt SharePoint-vedhæftningerne.
-
-    OA001.pdf er ansøgningen i SharePoint.
-    Ved import til Acadre omdøbes den til Ansøgning.pdf.
-
-    Funktionen ændrer ingen filer.
+    Producer-delen uploader NFOA-bilagene før ATS-itemet oprettes. Worker
+    kontrollerer derfor, at et ansøgningsbilag faktisk findes, før state 3.0
+    gemmes.
     """
-
     for attachment in attachments:
-        if not isinstance(attachment, dict):
+        if not isinstance(
+            attachment,
+            dict,
+        ):
             continue
-
         file_name = _normaliser_tekst(
             attachment.get("file_name")
             or attachment.get("name")
             or attachment.get("FileName")
         )
-
         normalized_name = (
             file_name
             .replace("ø", "oe")
             .replace("Ø", "Oe")
             .casefold()
         )
-
         if (
-            file_name.casefold() == "oa001.pdf"
-            or "ansøgning" in file_name.casefold()
+            "ansøgning" in file_name.casefold()
             or "ansoegning" in normalized_name
         ):
             return file_name
-
     return ""
-
-
 # ============================================================
 # PROCESTRIN 1.0 - ACADRESAG OPRETTET
 # ============================================================
@@ -574,10 +566,6 @@ def _behandl_sharepoint_ansogning(
         step,
     ):
         return True
-    _log_step(
-        step,
-        "Start",
-    )
     attachments = _hent_sharepoint_bilag(
         sharepoint_item_id
     )
@@ -721,7 +709,7 @@ async def _behandl_afslutning(
     )
     _log_step(
         step,
-        f"{ACADRE_AFSLUTNING_FIELD}={field_value!r}",
+        f"Godkendt og sendt={field_value!r}",
     )
     if not _er_ja(field_value):
         _log_step(
@@ -864,8 +852,8 @@ async def behandel_page(
     _gem_box(item)
     _log_step(
         "SHAREPOINT_KONTROL",
-        f"{FORDELINGSARK_FIELD}={fresh_sharepoint_data.get(FORDELINGSARK_FIELD)!r}, "
-        f"{ACADRE_AFSLUTNING_FIELD}={fresh_sharepoint_data.get(ACADRE_AFSLUTNING_FIELD)!r}",
+        f"På fordelingsark={fresh_sharepoint_data.get(FORDELINGSARK_FIELD)!r}, "
+        f"Godkendt og sendt={fresh_sharepoint_data.get(ACADRE_AFSLUTNING_FIELD)!r}",
     )
     # ==========================================================
     step = "ACADRE_SAG_OPRETTET"

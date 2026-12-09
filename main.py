@@ -3,6 +3,7 @@ import logging
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from automation_server_client import (
     AutomationServer,
     Credential,
@@ -58,7 +59,8 @@ def _udsaet_item(item) -> None:
         WorkItemStatus.PENDING_USER_ACTION,
         f"Afventer SharePoint. Næste kontrol: {defer_tidspunkt}",
     )
-    logger.info("Item %s udsat til %s", item.reference, defer_tidspunkt)
+    dansk_tid = datetime.fromisoformat(defer_tidspunkt).astimezone(ZoneInfo("Europe/Copenhagen"))
+    logger.info("Item %s udsat til %s", item.reference, dansk_tid.strftime("%d-%m-%Y kl. %H:%M"))
 
 async def run_populate_queue(
     workqueue: Workqueue,

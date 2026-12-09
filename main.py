@@ -1,284 +1,178 @@
 import asyncio
 import logging
-import sys
 import os
-from pprint import pprint  # helper (pæn print)
-
-# ------------------------------------------------------------
-# 🧠 PROCESS-KODE (ÉT ITEM)
-# ------------------------------------------------------------
-from behandel import behandel_page  # funktion (genbrugelig kodeblok)
-
-# ------------------------------------------------------------
-# 🧠 AUTOMATION SERVER
-# ------------------------------------------------------------
+import sys
+from datetime import datetime, timedelta, timezone
 from automation_server_client import (
     AutomationServer,
-    Workqueue,
+    Credential,
     WorkItemError,
-    WorkItemStatus
+    WorkItemStatus,
+    Workqueue,
 )
-
+from behandel import behandel_page, States
+from configuration import HEADLESS, DEFER_CHECK_HOURS, BEHANDEL_DRY_RUN, ACADRE_CREDENTIAL_NAME
+from populate_queue import populate_queue
 from q_haderslev_vbo.automation_server.ats_update_item_data import (
-    update_item_data
+    update_item_data,
 )
-
-
-from q_haderslev_vbo.automation_server.ats_is_item_in_queue import (
-    is_item_in_queue,
-)
-
-
-def _vaelg_items_til_behandling(workqueue: Workqueue):
-    """
-    Vælger items til behandling.
-
-    Output:
-    - Hvis DEBUG_ITEM_REFERENCE i .env mangler eller er tom:
-      Returneres selve workqueue til normal behandling.
-
-    - Hvis DEBUG_ITEM_REFERENCE har en værdi:
-      Returneres en liste med kun det første fundne NEW-item.
-      Itemet ændres til status "in progress".
-    """
-
-    item_reference = os.getenv(
-        "DEBUG_ITEM_REFERENCE",
-        "",
-    ).strip()
-
-    if not item_reference:
-        return workqueue
-
-    items = workqueue.get_item_by_reference(
-        reference=item_reference,
-        status=WorkItemStatus.NEW,
-    )
-
-    if not items:
-        raise RuntimeError(
-            f"Ingen NEW-items fundet med reference: {item_reference}"
-        )
-
-    item = items[0]
-
-    item.update_status(
-        WorkItemStatus.IN_PROGRESS.value,
-        "Startet via lokal debugkørsel",
-    )
-
-    return [item]
-
-
-# ------------------------------------------------------------
-# 🌐 PLAYWRIGHT (KAN SLETTES I PROCESSER UDEN BROWSER)
-# ------------------------------------------------------------
+from q_haderslev_vbo.automation_server.ats_find_state import find_state
 from q_haderslev_vbo.playwright.browser_session import BrowserSession
-
-def get_headless_flag():  #Skriv HEADLESS=false i .env for at se browseren under kørsel
-    return os.getenv("HEADLESS", "true").lower() == "true"
-
-
-# ------------------------------------------------------------
-# LOGGING (STANDARD)
-# ------------------------------------------------------------
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     force=True,
 )
-
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("automation_server_client").setLevel(logging.WARNING)
 logging.getLogger("debugpy").setLevel(logging.WARNING)
+logger = logging.getLogger(__name__)
 
-
-# ------------------------------------------------------------
-# QUEUE-MODE (PRODUCER)
-# ------------------------------------------------------------
-async def populate_queue(workqueue: Workqueue, debug: bool):
-    logger = logging.getLogger(__name__)
-    logger.info("Populate queue mode started")
-
-    # ❗ Ingen Playwright her (standard Automation Server, men kan tilføjes)
-    raw_items = [
-        {"cpr": "1234567891", "type": "adresseopslag"},
-        {"cpr": "1111111111", "type": "fødselsdato"},
-        {"cpr": "2222222222", "type": "myndighed"},
-    ]
-
-    for raw_item in raw_items:
-        data_json = {}
-
-        update_item_data(
-            data_json,
-            box_updates=raw_item,
-            update=False
+def _vaelg_items_til_behandling(workqueue: Workqueue):
+    """Vælg hele køen eller ét NEW-item via DEBUG_ITEM_REFERENCE."""
+    item_reference = os.getenv("DEBUG_ITEM_REFERENCE", "").strip()
+    if not item_reference:
+        return workqueue
+    items = workqueue.get_item_by_reference(
+        reference=item_reference,
+        status=WorkItemStatus.NEW,
+    )
+    if not items:
+        raise RuntimeError(
+            f"Ingen NEW-items fundet med reference: {item_reference}"
         )
+    item = items[0]
+    item.update_status(
+        WorkItemStatus.IN_PROGRESS.value,
+        "Startet via lokal debugkørsel",
+    )
+    return [item]
 
+def _udsaet_item(item) -> None:
+    """Gem nyt UTC-defer-tidspunkt før status PENDING_USER_ACTION."""
+    defer_tidspunkt = (
+        datetime.now(timezone.utc) + timedelta(hours=DEFER_CHECK_HOURS)
+    ).isoformat()
+    update_item_data(item.data, item=item, defer=defer_tidspunkt)
+    item.update_status(
+        WorkItemStatus.PENDING_USER_ACTION,
+        f"Afventer SharePoint. Næste kontrol: {defer_tidspunkt}",
+    )
+    logger.info("Item %s udsat til %s", item.reference, defer_tidspunkt)
 
-        item_reference = data_json["box"]["cpr"]
-
-        # Kontrollér om item allerede venter eller behandles.
-        if is_item_in_queue(
-            queue_id= #INDSÆT ID på QUEUE - men skal gerne laves fra .env eller automation server ved ved ikke hvordan endnu.
-            item_reference=item_reference,
-            new=True,
-            in_progress=True,
-            completed=True,
-            new=True,
-            pending_user_action=True
-            start_datetime="2025-07-01T00:00:00Z",
-            end_datetime="2026-07-31T23:59:59.999999Z",
-            updated_at=False,
-        ):
-            print(
-                f"Springer over: Item med reference "
-                f"'{item_reference}' findes allerede i køen."
-            )
-            continue
-
-        workqueue.add_item(
-            data=data_json,
-            reference=item_reference,
-        )
-
-        print(
-            f"Item med reference '{item_reference}' "
-            "er tilføjet til køen."
-        )
-
-
-
-
-    
-
-
-# ------------------------------------------------------------
-# PROCESS-MODE (WORKER)
-# ------------------------------------------------------------
-async def process_workqueue(workqueue: Workqueue, debug: bool):
-    logger = logging.getLogger(__name__)
-    logger.info(f"Process workqueue mode started (debug={debug})")
-
-    # =========================================================
-    # 🌐 PLAYWRIGHT – ÉN BROWSERSESSION FOR HELE PROCESSEN
-    #
-    # ✅ KAN SLETTES i processer uden browser
-    # =========================================================
-    headless = get_headless_flag()
-    session = BrowserSession(headless=headless,debug=debug)
+async def run_populate_queue(
+    workqueue: Workqueue,
+    debug: bool,
+) -> None:
+    """Kør producer-delen med én BrowserSession."""
+    logger.info("Populate queue mode startet (debug=%s).", debug)
+    session = BrowserSession(
+        headless=HEADLESS,
+        debug=debug,
+    )
     await session.start()
-    page = await session.new_page()  # Page (browser-fane)
+    page = await session.new_page()
+    try:
+        await populate_queue(
+            workqueue=workqueue,
+            page=page,
+            debug=debug,
+        )
+    except Exception:
+        logger.exception("Populate queue fejlede.")
+        if page is not None and not page.is_closed():
+            try:
+                await session.recorder.screenshot(
+                    page=page,
+                    name="populate_queue_RuntimeError",
+                    always=True,
+                )
+            except Exception:
+                logger.exception(
+                    "Fejlscreenshot for populate_queue kunne ikke gemmes."
+                )
+        raise
+    finally:
+        await session.close()
 
-    try: # denne try bruges kun til PLAYWRIGHT processer
-        # Workqueue er iterable → hvert item behandles ét ad gangen
-        for item in _vaelg_items_til_behandling(workqueue): #DEBUG_ITEM_REFERENCE=xxx i .env hvis man vil hente bestemte item.
-
+async def process_workqueue(
+    workqueue: Workqueue,
+    debug: bool,
+    test: bool = False,
+) -> None:
+    """Worker-flow: behandl work items ét ad gangen."""
+    logger.info("Process workqueue mode startet (debug=%s).", debug)
+    credential = Credential.get_credential(ACADRE_CREDENTIAL_NAME)
+    if credential is None or not credential.username or not credential.password:
+        raise RuntimeError(f"Credential {ACADRE_CREDENTIAL_NAME!r} mangler eller er ufuldstændig.")
+    session = BrowserSession(
+        headless=HEADLESS,
+        debug=debug,
+        http_credentials={
+            "username": credential.username,
+            "password": credential.password,
+        },
+    )
+    await session.start()
+    page = await session.new_page()
+    try:
+        for item in _vaelg_items_til_behandling(workqueue):
             with item:
                 data = item.data
-
                 try:
-                    print("==================================== NEXT ITEM ====================================")
-                    print(f"ITEM = ID: {item.id} - Reference: {item.reference}")
-
-                    # --------------------------------------------------
-                    # ▶ PROCESS-KODE
-                    # (behandel_page bruger Playwright internt)
-                    # --------------------------------------------------
-                    await behandel_page(item=item, session=session, page=page) #Fjern session og page hvis du ikke bruger Playwright i din process
-
-                    update_item_data(
-                        data,
+                    finished = await behandel_page(
                         item=item,
-                        status="Completed",
-                        status_code="Færdig",
-                        state="Completed",
-
+                        session=session,
+                        page=page,
+                        test=test,
                     )
-
-                    item.update(data)
+                    if not finished:
+                        logger.info("Item %s afventer yderligere behandling.", item.reference)
+                        if not BEHANDEL_DRY_RUN:
+                            _udsaet_item(item)
+                        else:
+                            logger.info("DRY RUN: Ingen ændring af ATS-status for %s.", item.reference)
+                        continue
+                    if not find_state(data, States.SAG_AFSLUTTET_OG_SHAREPOINT_SLETTET):
+                        raise WorkItemError("Item må ikke completes uden gennemført state 5.0.")
                     item.complete("Completed")
-
-                except WorkItemError as e:
-                    # =================================================
-                    # ✅ SOFT ERROR
-                    # - Item fejler
-                    # =================================================
-                    logger.error(f"WorkItemError for item {item.reference}: {e}")
-                    item.fail(str(e))
-                    
-                    # Playwright:
-                    # Luk browser for sikkerhed (ny session på næste item)
-                    headless = get_headless_flag()
-                    session = BrowserSession(headless=headless,debug=debug)
-                    await session.start()
-
-                except Exception as e:
-                    # =================================================
-                    # ❌ HARD ERROR
-                    # - Screenshot tages
-                    # - Browser lukkes
-                    # - Processen STOPPER
-                    # =================================================
-                    logger.exception("Uventet fejl")
-
-                    try: #Playwright:
-                        if session.context and session.context.pages:
-                            page = session.context.pages[-1]
-                            await session.screenshot(
-                                page,
-                                f"hard_exception_{type(e).__name__}",
-                                always=True
-                            )
-                    except Exception:
-                        logger.warning("Kunne ikke tage screenshot ved hard error")
-
-                    # Luk ALT (Playwright)
-                    await session.close()
-
-                    # Stop hele processen (Automation Server genstarter)
+                except WorkItemError as error:
+                    logger.error(
+                        "WorkItemError for %s: %s",
+                        item.reference,
+                        error,
+                    )
+                    item.fail(str(error))
+                except Exception:
+                    logger.exception(
+                        "Uventet fejl for item %s.",
+                        item.reference,
+                    )
                     raise
+    finally:
+        await session.close()
 
-    finally: # PLAYWRIGHT:
-        # =====================================================
-        # 🧹 SIKKER OPRYDNING
-        #
-        # ✅ Lukker browser hvis processen afsluttes normalt
-        # =====================================================
-        await session.close() # denne try bruges kun til PLAYWRIGHT processer og kan slettes
-
-
-# ------------------------------------------------------------
-# MAIN ENTRY POINT
-# ------------------------------------------------------------
-if __name__ == "__main__":
-
-    # ✅ CLI flags (runtime-parametre)
-    DEBUG = "--debug" in sys.argv   # bool (sand/falsk)
-    QUEUE_MODE = "--queue" in sys.argv
-
+def main() -> None:
+    """Vælg producer med --queue, ellers worker-delen."""
+    debug = "--debug" in sys.argv
+    test = "--test" in sys.argv
+    queue_mode = "--queue" in sys.argv
     ats = AutomationServer.from_environment()
     workqueue = ats.workqueue()
-
-    # --------------------------------------------------------
-    # QUEUE-MODE
-    # --------------------------------------------------------
-    if QUEUE_MODE:
-        # ---------------------------------------------------------------
-        # VIGTIGT:
-        # Denne linje CLEARSER alle NEW items i køen.
-        #
-        # ❗ Hvis du ALDRIG vil slette eksisterende NEW items:
-        #     → så SKAL denne linje fjernes eller kommenteres ud.
-        #
-        # workqueue.clear_workqueue(WorkItemStatus.NEW)
-        
-        workqueue.clear_workqueue(WorkItemStatus.NEW)
-        asyncio.run(populate_queue(workqueue, debug=DEBUG))
-        sys.exit(0)
-
-    # --------------------------------------------------------
-    # PROCESS-MODE
-    # --------------------------------------------------------
-    asyncio.run(process_workqueue(workqueue, debug=DEBUG))
+    if queue_mode:
+        asyncio.run(
+            run_populate_queue(
+                workqueue,
+                debug=debug,
+            )
+        )
+        return
+    asyncio.run(
+        process_workqueue(
+            workqueue,
+            debug=debug,
+            test=test,
+        )
+    )
+if __name__ == "__main__":
+    main()

@@ -4,11 +4,24 @@ version = "0.2.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.13"
+
 dependencies = [
     "automation-server-client",
     "q-haderslev-vbo",
+    "q-sharepoint-api",
+    "q-microsoft-single-sign-on",
+    "q-nfoa-egki",
+    "q-acadre",
+    "requests>=2.31.0",
+    "openpyxl>=3.1.5",
+    "python-dotenv>=1.0.0",
+    "playwright>=1.59.0",
 ]
 
 [tool.uv.sources]
 automation-server-client = { git = "https://github.com/odense-rpa/automation-server-client.git", tag = "v0.3.0" }
 q-haderslev-vbo = { git = "https://github.com/haderslev-rpa/q-haderslev-vbo.git", branch = "main" }
+q-sharepoint-api = { git = "https://github.com/haderslev-rpa/q-sharepoint-api.git", branch = "main" }
+q-microsoft-single-sign-on = { git = "https://github.com/haderslev-rpa/q-microsoft-single-sign-on.git", branch = "main" }
+q-nfoa-egki = { git = "https://github.com/haderslev-rpa/q-nfoa-egki.git" }
+q-acadre = { git = "https://github.com/haderslev-rpa/q-acadre.git", branch = "main" }

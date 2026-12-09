@@ -526,7 +526,7 @@ async def _behandl_acadre_filer(
                     document_date=date.today().strftime("%d-%m-%Y"),
                     journal_date=date.today().strftime("%d-%m-%Y"),
                     access_code=access_code,
-                    bekraeft_foer_oprettelse=True,
+                    bekraeft_foer_oprettelse=False,
                     timeout_ms=ACADRE_TIMEOUT_MS,
                 )
                 # Efter hver import: kontrollér i Acadre, ikke i ATS Box.

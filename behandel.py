@@ -40,6 +40,7 @@ from configuration import (
     SHAREPOINT_LIST_NAME,
     SHAREPOINT_SITE_NAME,
 )
+from hoeringssvar_behandling import kontroller_hoeringssvar
 from excel_netforvaltningen import (
     indsæt_i_fordelingsark,
 )
@@ -606,6 +607,17 @@ async def _behandl_fordelingsark(
     Hvis feltet ikke er Ja, udføres Excel-handlingen ikke, og state 4.0
     oprettes ikke. Processen kan stadig fortsætte til afslutningskontrollen.
     """
+    # Høringskontrol ved genoptagelse, uden ny state.
+    # Defer-informationen bevares i ATS Box/statushistorikken.
+    if data.get("defer"):
+        fresh_sharepoint_data = await kontroller_hoeringssvar(
+            page=page,
+            box=box,
+            sharepoint_item_id=sharepoint_item_id,
+        )
+        box["sharepoint"] = fresh_sharepoint_data
+        _gem_box(item)
+
     step = "INDSAT_I_FORDELINGSARK"
     state = States.INDSAT_I_FORDELINGSARK
     if not _mangler_state(

@@ -524,7 +524,7 @@ dependencies = [
 [[package]]
 name = "q-nfoa-egki"
 version = "0.1.0"
-source = { git = "https://github.com/haderslev-rpa/q-nfoa-egki.git#8698b4b40e5fb43901548e19852e660952d53b52" }
+source = { git = "https://github.com/haderslev-rpa/q-nfoa-egki.git#62ba6ea108c395564f3f77c219ce95c8a41ed17d" }
 dependencies = [
     { name = "automation-server-client" },
     { name = "playwright" },

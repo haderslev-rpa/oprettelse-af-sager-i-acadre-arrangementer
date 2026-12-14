@@ -54,7 +54,8 @@ def _udsaet_item(item) -> None:
     defer_tidspunkt = (
         datetime.now(timezone.utc) + timedelta(hours=DEFER_CHECK_HOURS)
     ).isoformat()
-    update_item_data(item.data, item=item, defer=defer_tidspunkt)
+    update_item_data(item.data, item=item, defer=defer_tidspunkt,
+                     box_updates={"har_vaeret_udsaet": True})
     item.update_status(
         WorkItemStatus.PENDING_USER_ACTION,
         f"Afventer SharePoint. Næste kontrol: {defer_tidspunkt}",

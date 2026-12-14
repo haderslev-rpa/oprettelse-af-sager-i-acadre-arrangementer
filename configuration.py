@@ -108,3 +108,34 @@ HOERING_AFSLUTTET_FIELD = "H_x00f8_ringafsluttet_x003f_"
 HOERING_GODKENDT_STATUS = "Godkendt"
 HOERING_AFVIST_STATUS = "Afvist"
 HOERING_ROBOTKOMMENTAR_FIELD = "Robotkommentar"
+
+# ============================================================
+# OUTLOOK-OPRYDNING
+# ============================================================
+
+OUTLOOK_OA001_MAILBOX = "arrangementer@haderslev.dk"
+OUTLOOK_OA001_FOLDER = "inbox"
+
+OUTLOOK_OA001_SUBJECT = (
+    "OIB Borgerblanket: OA001 - "
+    "Ansøgning om tilladelse til offentligt arrangement"
+)
+
+OUTLOOK_OA001_ATTACHMENT = "OIOXml.xml"
+
+OUTLOOK_OA001_DRY_RUN = (
+    os.getenv("OUTLOOK_OA001_DRY_RUN", "true").lower() != "false"
+)
+
+OUTLOOK_OA001_LIMIT = int(
+    os.getenv("OUTLOOK_OA001_LIMIT", "100")
+)
+
+
+# ============================================================
+# BILAG DER IKKE SKAL UPLOADES
+# ============================================================
+
+UDELADTE_BILAG = (
+    "OA001.xml",
+)

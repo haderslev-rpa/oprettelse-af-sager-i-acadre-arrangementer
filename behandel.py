@@ -11,6 +11,7 @@ Et trin springes over, når den tilhørende state allerede findes på itemet.
 En state gemmes først, når handlingen er gennemført og kontrolleret.
 """
 from __future__ import annotations
+from outlook_nfoa_kontrol import ryd_op_outlook_for_nfoa_sag
 import asyncio
 import logging
 from collections import Counter
@@ -607,17 +608,6 @@ async def _behandl_fordelingsark(
     Hvis feltet ikke er Ja, udføres Excel-handlingen ikke, og state 4.0
     oprettes ikke. Processen kan stadig fortsætte til afslutningskontrollen.
     """
-    # Høringskontrol ved genoptagelse, uden ny state.
-    # Defer-informationen bevares i ATS Box/statushistorikken.
-    if data.get("defer"):
-        fresh_sharepoint_data = await kontroller_hoeringssvar(
-            page=page,
-            box=box,
-            sharepoint_item_id=sharepoint_item_id,
-        )
-        box["sharepoint"] = fresh_sharepoint_data
-        _gem_box(item)
-
     step = "INDSAT_I_FORDELINGSARK"
     state = States.INDSAT_I_FORDELINGSARK
     if not _mangler_state(
@@ -862,6 +852,26 @@ async def behandel_page(
     )
     box["sharepoint"] = fresh_sharepoint_data
     _gem_box(item)
+    # Outlook-oprydning: kun for et item der tidligere er udsat.
+    # Genbrug NFOA-navnet fra Box, ikke et fast testnavn.
+    genoptaget = box.get("har_vaeret_udsaet") is True or bool(data.get("defer"))
+    logger.info("[OUTLOOK_KONTROL] defer=%r, tidligere udsat=%s, genoptaget=%s",
+                data.get("defer"), box.get("har_vaeret_udsaet"), genoptaget)
+    if genoptaget:
+        nfoa = _paakraevet_dict(box.get("nfoa"), "box.nfoa")
+        arrangement = _paakraevet_dict(nfoa.get("arrangement"), "box.nfoa.arrangement")
+        arrangement_navn = _paakraevet_tekst(arrangement.get("navn"), "box.nfoa.arrangement.navn")
+        logger.info("[OUTLOOK_KONTROL] Starter for %r", arrangement_navn)
+        antal = await ryd_op_outlook_for_nfoa_sag(arrangement_navn)
+        logger.info("[OUTLOOK_KONTROL] Flyttede mails=%s", antal)
+        # Høringssvar for genoptagne items kontrolleres uafhængigt af Excel.
+        fresh_sharepoint_data = await kontroller_hoeringssvar(
+            page=page, box=box, sharepoint_item_id=sharepoint_item_id,
+        )
+        box["sharepoint"] = fresh_sharepoint_data
+        _gem_box(item)
+
+
     _log_step(
         "SHAREPOINT_KONTROL",
         f"På fordelingsark={fresh_sharepoint_data.get(FORDELINGSARK_FIELD)!r}, "

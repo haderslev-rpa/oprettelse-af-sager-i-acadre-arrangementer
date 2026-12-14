@@ -31,6 +31,7 @@ from configuration import (
     NFOA_DEDUPLICATION_ENABLED,
     SHAREPOINT_LIST_NAME,
     SHAREPOINT_SITE_NAME,
+    UDELADTE_BILAG,
 )
 from q_haderslev_vbo.automation_server.ats_update_item_data import (
     update_item_data,
@@ -1143,6 +1144,13 @@ def _bilagsnavn_til_sammenligning(value: Any) -> str:
     return name.casefold()
 
 
+def _udeladt_bilag(file_name: str) -> bool:
+    """Spring kun de eksplicit fravalgte NFOA-bilag over."""
+    return _bilagsnavn_til_sammenligning(file_name) in {
+        _bilagsnavn_til_sammenligning(name) for name in UDELADTE_BILAG
+    }
+
+
 def _sharepoint_attachment_names(item_id: int | str) -> set[str]:
     attachments = get_attachments_for_item(
         site_name=SHAREPOINT_SITE_NAME,
@@ -1168,6 +1176,8 @@ async def _download_missing_nfoa_attachments(
     try:
         for original_index, attachment in enumerate(all_attachments):
             normalized_name = _bilagsnavn_til_sammenligning(attachment.file_name)
+            if _udeladt_bilag(attachment.file_name):
+                continue
             if normalized_name not in missing_names:
                 continue
             await _open_attachments_tab(page)
@@ -1239,6 +1249,9 @@ def _upload_nfoa_attachments_to_sharepoint(
         file_name = _normaliser_tekst(
             getattr(attachment, "file_name", "")
         )
+        if _udeladt_bilag(file_name):
+            logger.info("Springer %s over: ikke et bilag til SharePoint.", file_name)
+            continue
         file_content = getattr(attachment, "content", None)
 
         if not file_name:
@@ -1738,6 +1751,7 @@ async def populate_queue(
                 _bilagsnavn_til_sammenligning(attachment.file_name)
                 for attachment in case_data.attachments
                 if _bilagsnavn_til_sammenligning(attachment.file_name) not in existing_names
+                and not _udeladt_bilag(attachment.file_name)
             }
             logger.info(
                 "[%s] NFOA-bilag=%s | allerede i SharePoint=%s | mangler=%s.",
@@ -1765,6 +1779,7 @@ async def populate_queue(
             expected_names = {
                 _bilagsnavn_til_sammenligning(value.file_name)
                 for value in case_data.attachments
+                if not _udeladt_bilag(value.file_name)
             }
             still_missing = expected_names - final_names
             if still_missing:

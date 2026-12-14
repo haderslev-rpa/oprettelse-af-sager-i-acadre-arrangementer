@@ -12,6 +12,7 @@ dependencies = [
     "q-microsoft-single-sign-on",
     "q-nfoa-egki",
     "q-acadre",
+    "q-outlook-api",
     "requests>=2.31.0",
     "openpyxl>=3.1.5",
     "python-dotenv>=1.0.0",
@@ -25,3 +26,4 @@ q-sharepoint-api = { git = "https://github.com/haderslev-rpa/q-sharepoint-api.gi
 q-microsoft-single-sign-on = { git = "https://github.com/haderslev-rpa/q-microsoft-single-sign-on.git", branch = "main" }
 q-nfoa-egki = { git = "https://github.com/haderslev-rpa/q-nfoa-egki.git" }
 q-acadre = { git = "https://github.com/haderslev-rpa/q-acadre.git", branch = "main" }
+q-outlook-api = { git = "https://github.com/haderslev-rpa/q-outlook-api.git", branch = "main" }

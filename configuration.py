@@ -136,6 +136,17 @@ OUTLOOK_OA001_LIMIT = int(
 # BILAG DER IKKE SKAL UPLOADES
 # ============================================================
 
-UDELADTE_BILAG = (
-    "OA001.xml",
+UDELADTE_SHAREPOINT_BILAG = ()
+UDELADTE_ACADRE_BILAG = ("OA001.xml",)
+UDELADTE_BILAG = UDELADTE_ACADRE_BILAG
+
+# Adressekontrol
+ADRESSE_SHAREPOINT_FIELD = "Arrangement adresse"
+ADRESSE_MANGLER_DEFER_HOURS = 24
+ADRESSE_MANGLER_ROBOTKOMMENTAR = (
+    "Arrangment adresse mangler. Sagsbehandler bedes fremskaffe adressen, "
+    "før robotten kan fortsætte - sagen er udsat i 24 timer."
 )
+ADRESSE_UDFYLDT_ROBOTKOMMENTAR = "Arrangement adresse er nu udfyldt - robotbehandlingen fortsætter."
+OUTLOOK_SHAREPOINT_XML_FILENAME = "OA001.xml"
+OUTLOOK_XML_MATCH_FIELD = "ProjektNavn"

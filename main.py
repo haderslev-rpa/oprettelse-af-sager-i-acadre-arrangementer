@@ -14,6 +14,7 @@ from automation_server_client import (
 from behandel import behandel_page, States
 from configuration import HEADLESS, DEFER_CHECK_HOURS, BEHANDEL_DRY_RUN, ACADRE_CREDENTIAL_NAME
 from populate_queue import populate_queue
+from configuration import ADRESSE_MANGLER_DEFER_HOURS
 from q_haderslev_vbo.automation_server.ats_update_item_data import (
     update_item_data,
 )
@@ -51,8 +52,11 @@ def _vaelg_items_til_behandling(workqueue: Workqueue):
 
 def _udsaet_item(item) -> None:
     """Gem nyt UTC-defer-tidspunkt før status PENDING_USER_ACTION."""
+    timer = (ADRESSE_MANGLER_DEFER_HOURS
+             if item.data.get("box", {}).get("afventer_adresse") is True
+             else DEFER_CHECK_HOURS)
     defer_tidspunkt = (
-        datetime.now(timezone.utc) + timedelta(hours=DEFER_CHECK_HOURS)
+        datetime.now(timezone.utc) + timedelta(hours=timer)
     ).isoformat()
     update_item_data(item.data, item=item, defer=defer_tidspunkt,
                      box_updates={"har_vaeret_udsaet": True})

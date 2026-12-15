@@ -31,7 +31,7 @@ from configuration import (
     NFOA_DEDUPLICATION_ENABLED,
     SHAREPOINT_LIST_NAME,
     SHAREPOINT_SITE_NAME,
-    UDELADTE_BILAG,
+    UDELADTE_SHAREPOINT_BILAG,
 )
 from q_haderslev_vbo.automation_server.ats_update_item_data import (
     update_item_data,
@@ -1119,6 +1119,29 @@ def _opret_sharepoint_raekke(
     return fresh_item
 
 
+def _find_sharepoint_arrangement(arrangement_navn: str, reference: str) -> dict[str, Any] | None:
+    """Find eksisterende arrangement ved eksakt normaliseret navnematch."""
+    navn = _normaliser_tekst(arrangement_navn).casefold()
+    if not navn:
+        raise ValueError("Arrangementets navn mangler.")
+    result = get_list_items(
+        site_name=SHAREPOINT_SITE_NAME,
+        list_name=SHAREPOINT_LIST_NAME,
+        include_raw=False,
+    )
+    if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+        raise RuntimeError("SharePoint returnerede ingen gyldig liste.")
+    for row in result["items"]:
+        if not isinstance(row, dict):
+            raise RuntimeError("Ugyldig SharePoint-raekke.")
+        if _normaliser_tekst(row.get("Title")).casefold() == reference.casefold():
+            continue
+        if any(_normaliser_tekst(row.get(key)).casefold() == navn
+               for key in ("Arrangement navn", "Arrangement")):
+            return row
+    return None
+
+
 def _find_sharepoint_row_by_reference(reference: str) -> dict[str, Any] | None:
     """Find præcis én SharePoint-række via Title."""
     result = get_list_items(
@@ -1147,7 +1170,7 @@ def _bilagsnavn_til_sammenligning(value: Any) -> str:
 def _udeladt_bilag(file_name: str) -> bool:
     """Spring kun de eksplicit fravalgte NFOA-bilag over."""
     return _bilagsnavn_til_sammenligning(file_name) in {
-        _bilagsnavn_til_sammenligning(name) for name in UDELADTE_BILAG
+        _bilagsnavn_til_sammenligning(name) for name in UDELADTE_SHAREPOINT_BILAG
     }
 
 
@@ -1384,8 +1407,6 @@ def _build_acadre_data(
 
     if not arrangement_navn:
         raise ValueError("Arrangementets navn mangler.")
-    if not arrangement_adresse:
-        raise ValueError("Arrangementets adresse mangler.")
     if not start_dato or not start_tidspunkt:
         raise ValueError(
             "Arrangementets startdato eller starttidspunkt mangler."
@@ -1396,7 +1417,7 @@ def _build_acadre_data(
         )
 
     titel_adresse = re.sub(r"(\b\d{4}),\s+(?=\S)", r"\1 ", arrangement_adresse)
-    titel = f"Arrangement - {titel_adresse}"
+    titel = f"Arrangement - {titel_adresse}" if titel_adresse else ""
 
     if start_dato == slut_dato:
         sagsindhold = (
@@ -1694,6 +1715,18 @@ async def populate_queue(
             )
             raw_nfoa_data = case_data.to_dict(include_content=False)
 
+            # Kontroller arrangementsnavnet inden oprettelse af SharePoint/ATS.
+            _, arrangement_navn, _, _ = _build_sharepoint_data(raw_nfoa_data)
+            dublet = _find_sharepoint_arrangement(arrangement_navn, reference)
+            if dublet is not None:
+                duplicates += 1
+                logger.info(
+                    "[DUBLETKONTROL] cid=%s: Arrangement %r findes allerede "
+                    "i SharePoint (id=%s). Intet nyt ATS-item oprettes.",
+                    cid, arrangement_navn, dublet.get("id"),
+                )
+                continue
+
             # ATS bruges kun som opslag til det eksisterende SharePoint-id.
             # Synkronisering af bilag sker ALTID, også for ATS-dubletter.
             existing_ats_items = _find_existing_ats_items(workqueue, reference)
@@ -1792,8 +1825,7 @@ async def populate_queue(
             # ATS-deduplikering må først ske HER, ellers bliver slettede
             # SharePoint-bilag aldrig gendannet for eksisterende kø-items.
             if (
-                NFOA_DEDUPLICATION_ENABLED
-                and existing_ats_items
+                existing_ats_items
             ):
                 duplicates += 1
                 logger.info(

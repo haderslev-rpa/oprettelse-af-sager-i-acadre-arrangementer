@@ -1,6 +1,8 @@
 """Sikker Outlook-oprydning for en allerede oprettet NFOA-sag."""
 from __future__ import annotations
 import asyncio
+from q_sharepoint_api.functionality.sp_list_attachments import get_attachments_for_item
+from configuration import SHAREPOINT_SITE_NAME, SHAREPOINT_LIST_NAME, OUTLOOK_SHAREPOINT_XML_FILENAME, OUTLOOK_XML_MATCH_FIELD
 import logging
 import unicodedata
 from xml.etree import ElementTree as ET
@@ -29,7 +31,7 @@ def _projekt_navn(xml_bytes: bytes) -> str:
     navne = []
     for element in root.iter():
         lokalt_navn = element.tag.rsplit("}", 1)[-1]
-        if lokalt_navn == "ProjektNavn":
+        if lokalt_navn == OUTLOOK_XML_MATCH_FIELD:
             value = (element.text or "").strip()
             if value:
                 navne.append(value)
@@ -51,6 +53,7 @@ def _opryd_for_sag(arrangementsnavn):
     logger.info("[OUTLOOK_KONTROL] dry_run=%s, hentet=%s, arrangement=%r", OUTLOOK_OA001_DRY_RUN, len(mails), arrangementsnavn)
     slettet = 0
     match = 0
+    kandidater = []
     emne_fundet = 0
     xml_metadata_fundet = 0
     for mail in mails:
@@ -87,17 +90,38 @@ def _opryd_for_sag(arrangementsnavn):
             continue
         match += 1
         logger.info("[OUTLOOK_KONTROL] Match: %r", projekt)
+        kandidater.append((message_id, projekt))
+    if len(kandidater) == 1:
+        message_id, projekt = kandidater[0]
         if OUTLOOK_OA001_DRY_RUN:
-            logger.info("TEST: Ville flytte OA001-mail %s til Slettet post: %s", message_id, projekt)
+            logger.info("TEST: Ville flytte OA001-mail %s til Slettet post", message_id)
         else:
-            delete_mail(user_mail=OUTLOOK_OA001_MAILBOX,
-                        message_id=message_id, permanent_delete=False)
-            logger.info("OA001-mail %s flyttet til Slettet post: %s", message_id, projekt)
+            delete_mail(user_mail=OUTLOOK_OA001_MAILBOX, message_id=message_id, permanent_delete=False)
             slettet += 1
+    elif kandidater:
+        logger.warning("Flere matchende mails; ingen slettes")
     logger.info("[OUTLOOK_KONTROL] Emne-match=%s XML-metadata=%s Projekt-match=%s flyttet=%s", emne_fundet, xml_metadata_fundet, match, slettet)
     return slettet
 
 
-async def ryd_op_outlook_for_nfoa_sag(arrangementsnavn):
-    """Returnerer antal mails flyttet til Slettet post (0 ved dry-run)."""
-    return await asyncio.to_thread(_opryd_for_sag, arrangementsnavn)
+def _opryd_fra_sharepoint(item_id, arrangementsnavn):
+    bilag = get_attachments_for_item(site_name=SHAREPOINT_SITE_NAME,
+        list_name=SHAREPOINT_LIST_NAME, item_id=item_id, include_file_bytes=True)
+    filer = [a for a in bilag if str(a.get("file_name") or "").strip().casefold()
+             == OUTLOOK_SHAREPOINT_XML_FILENAME.casefold()]
+    if len(filer) != 1:
+        logger.warning("[OUTLOOK_KONTROL] SharePoint XML mangler eller er tvetydig; ingen sletning")
+        return 0
+    try:
+        projekt = _projekt_navn(filer[0].get("file_bytes"))
+    except (ValueError, ET.ParseError) as exc:
+        logger.warning("[OUTLOOK_KONTROL] SharePoint XML ugyldig: %s", exc)
+        return 0
+    if _normaliser(projekt) != _normaliser(arrangementsnavn):
+        logger.warning("[OUTLOOK_KONTROL] SharePoint XML matcher ikke NFOA; ingen sletning")
+        return 0
+    return _opryd_for_sag(projekt)
+
+
+async def ryd_op_outlook_for_nfoa_sag(sharepoint_item_id, arrangementsnavn):
+    return await asyncio.to_thread(_opryd_fra_sharepoint, sharepoint_item_id, arrangementsnavn)

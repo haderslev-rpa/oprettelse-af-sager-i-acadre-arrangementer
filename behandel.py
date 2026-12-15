@@ -12,6 +12,7 @@ En state gemmes først, når handlingen er gennemført og kontrolleret.
 """
 from __future__ import annotations
 from outlook_nfoa_kontrol import ryd_op_outlook_for_nfoa_sag
+from adresse_kontrol import kontroller_adresse
 import asyncio
 import logging
 from collections import Counter
@@ -27,6 +28,7 @@ from acadre_behandling import (
 )
 from configuration import (
     ACADRE_AFSLUTNING_ENABLED,
+    UDELADTE_ACADRE_BILAG,
     ACADRE_RESPONSIBLE_EMPLOYEE,
     ACADRE_TIMEOUT_MS,
     ACADRE_DOKUMENTTYPE,
@@ -263,7 +265,8 @@ def _find_ansogning_i_sharepoint(
             .casefold()
         )
         if (
-            "ansøgning" in file_name.casefold()
+            file_name.casefold() == "oa001.pdf"
+            or "ansøgning" in file_name.casefold()
             or "ansoegning" in normalized_name
         ):
             return file_name
@@ -458,6 +461,8 @@ async def _behandl_acadre_filer(
         navn = _paakraevet_tekst(entry.get("file_name"), "bilag.file_name")
         if Path(navn).name != navn:
             raise WorkItemError(f"Ugyldigt bilagsnavn: {navn!r}")
+        if navn.casefold() in {n.casefold() for n in UDELADTE_ACADRE_BILAG}:
+            continue
         titel = "Ansøgning.pdf" if navn.casefold() == "oa001.pdf" else navn
         key = titel.casefold()
         if key in forventet:
@@ -852,6 +857,15 @@ async def behandel_page(
     )
     box["sharepoint"] = fresh_sharepoint_data
     _gem_box(item)
+    # Adressekontrol før Outlook, høring og alle states.
+    adresse_ok = await asyncio.to_thread(
+        kontroller_adresse, box, fresh_sharepoint_data, sharepoint_item_id,
+        acadre_oprettet=_har_state(data, States.ACADRE_SAG_OPRETTET),
+    )
+    _gem_box(item)
+    if not adresse_ok:
+        return False
+
     # Outlook-oprydning: kun for et item der tidligere er udsat.
     # Genbrug NFOA-navnet fra Box, ikke et fast testnavn.
     genoptaget = box.get("har_vaeret_udsaet") is True or bool(data.get("defer"))
@@ -862,7 +876,7 @@ async def behandel_page(
         arrangement = _paakraevet_dict(nfoa.get("arrangement"), "box.nfoa.arrangement")
         arrangement_navn = _paakraevet_tekst(arrangement.get("navn"), "box.nfoa.arrangement.navn")
         logger.info("[OUTLOOK_KONTROL] Starter for %r", arrangement_navn)
-        antal = await ryd_op_outlook_for_nfoa_sag(arrangement_navn)
+        antal = await ryd_op_outlook_for_nfoa_sag(sharepoint_item_id, arrangement_navn)
         logger.info("[OUTLOOK_KONTROL] Flyttede mails=%s", antal)
         # Høringssvar for genoptagne items kontrolleres uafhængigt af Excel.
         fresh_sharepoint_data = await kontroller_hoeringssvar(

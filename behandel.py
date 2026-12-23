@@ -910,37 +910,56 @@ async def behandel_page(
     if not acadre_oprettelse_faerdig:
         return False
 
-    # Efter oprettelse/genstart: hent manglende metadata fra den eksisterende sag.
-    # case_id er allerede gemt i ATS, så fejl ved opslag opretter ikke en dublet.
+    # Efter oprettelse/genstart: kontrollér først SharePoint.
+    # Genbrug eksisterende Acadre-case_id; opret aldrig en ekstra sag her.
     acadre_data = _paakraevet_dict(box.get("acadre"), "box.acadre")
     case_id = _paakraevet_tekst(acadre_data.get("case_id"), "box.acadre.case_id")
-    if not _normaliser_tekst(acadre_data.get("sagsnummer")) or not _normaliser_tekst(acadre_data.get("url")):
+    fresh_sharepoint_data = await asyncio.to_thread(
+        _hent_aktuel_sharepoint_raekke, sharepoint_item_id
+    )
+    sp_sagsnummer = _normaliser_tekst(fresh_sharepoint_data.get("Acadre sagsnummer"))
+    sp_url = _normaliser_tekst(fresh_sharepoint_data.get("Acadresag URL"))
+    _log_step(
+        step,
+        f"SharePoint-tjek. id={sharepoint_item_id}, "
+        f"sagsnummer={sp_sagsnummer!r}, url={sp_url!r}",
+    )
+
+    if sp_sagsnummer and sp_url:
+        # SharePoint er allerede udfyldt: synkronisér Box uden Acadre-opslag.
+        acadre_data["sagsnummer"] = sp_sagsnummer
+        acadre_data["url"] = sp_url
+        _gem_box(item)
+        _log_step(step, "Acadre-oplysninger findes i SharePoint og er gemt i Box.")
+    else:
+        # Begge oplysninger hentes fra den allerede oprettede Acadre-sag.
         oplysninger = await hent_acadre_sagsoplysninger(
             page=page,
             session=session,
             case_id=case_id,
             acadre_launched=acadre_launched,
         )
-        acadre_data["sagsnummer"] = oplysninger["case_number"]
-        acadre_data["url"] = oplysninger["case_url"]
-        _gem_box(item)
-        _log_step(step, f"Eksisterende Acadre-sag slået op. case_id={case_id}, sagsnummer={oplysninger['case_number']}")
         acadre_launched = True
-    # Delvis opdatering: alle øvrige SharePoint-felter bevares.
-    sagsnummer = _paakraevet_tekst(acadre_data.get("sagsnummer"), "box.acadre.sagsnummer")
-    sagsurl = _paakraevet_tekst(acadre_data.get("url"), "box.acadre.url")
-    schema = await asyncio.to_thread(
-        get_list_schema, SHAREPOINT_SITE_NAME, SHAREPOINT_LIST_NAME
-    )
-    if "Acadre sagsnummer" not in schema or "Acadresag URL" not in schema:
-        raise WorkItemError(
-            "SharePoint mangler kolonnen 'Acadre sagsnummer' eller 'Acadresag URL'. "
-            f"Fundne felter: {list(schema)}"
+        sagsnummer = _paakraevet_tekst(
+            oplysninger.get("case_number"), "Acadre-resultatets case_number"
         )
-    if (
-        _normaliser_tekst(fresh_sharepoint_data.get("Acadre sagsnummer")) != sagsnummer
-        or _normaliser_tekst(fresh_sharepoint_data.get("Acadresag URL")) != sagsurl
-    ):
+        sagsurl = _paakraevet_tekst(
+            oplysninger.get("case_url"), "Acadre-resultatets case_url"
+        )
+        acadre_data["sagsnummer"] = sagsnummer
+        acadre_data["url"] = sagsurl
+        _gem_box(item)
+        _log_step(step, f"Acadre-oplysninger hentet og gemt i Box. case_id={case_id}, sagsnummer={sagsnummer}")
+
+        schema = await asyncio.to_thread(
+            get_list_schema, SHAREPOINT_SITE_NAME, SHAREPOINT_LIST_NAME
+        )
+        if "Acadre sagsnummer" not in schema or "Acadresag URL" not in schema:
+            raise WorkItemError(
+                "SharePoint mangler kolonnen 'Acadre sagsnummer' eller 'Acadresag URL'. "
+                f"Fundne felter: {list(schema)}"
+            )
+        # Opdatér kun de to Acadre-felter på den eksisterende række.
         await asyncio.to_thread(
             create_update_sharepoint_list_item,
             site_name=SHAREPOINT_SITE_NAME,
@@ -954,13 +973,18 @@ async def behandel_page(
         fresh_sharepoint_data = await asyncio.to_thread(
             _hent_aktuel_sharepoint_raekke, sharepoint_item_id
         )
-        box["sharepoint"] = fresh_sharepoint_data
-        _gem_box(item)
+
+    # Kontrollér resultatet, også når felterne allerede fandtes i SharePoint.
     if (
-        _normaliser_tekst(fresh_sharepoint_data.get("Acadre sagsnummer")) != sagsnummer
-        or _normaliser_tekst(fresh_sharepoint_data.get("Acadresag URL")) != sagsurl
+        _normaliser_tekst(fresh_sharepoint_data.get("Acadre sagsnummer"))
+        != _paakraevet_tekst(acadre_data.get("sagsnummer"), "box.acadre.sagsnummer")
+        or _normaliser_tekst(fresh_sharepoint_data.get("Acadresag URL"))
+        != _paakraevet_tekst(acadre_data.get("url"), "box.acadre.url")
     ):
         raise WorkItemError("Acadre sagsnummer og URL blev ikke verificeret i SharePoint")
+    box["sharepoint"] = fresh_sharepoint_data
+    _gem_box(item)
+    _log_step(step, f"Acadre-sagsnummer og URL verificeret i SharePoint. id={sharepoint_item_id}")
     if _mangler_state(data, state, step):
         _log_step(step, "Acadre-sag og SharePoint-felter verificeret.")
         _set_state(item, state)

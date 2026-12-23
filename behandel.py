@@ -25,6 +25,7 @@ from q_acadre.functionality.dokumenter import upload_document_to_case
 from acadre_behandling import (
     afslut_acadre_sag,
     opret_acadre_sag,
+    hent_acadre_sagsoplysninger,
 )
 from configuration import (
     ACADRE_AFSLUTNING_ENABLED,
@@ -909,9 +910,23 @@ async def behandel_page(
     if not acadre_oprettelse_faerdig:
         return False
 
-    # Efter oprettelse/genstart: synkronisér Acadre-nummer og URL til SharePoint.
-    # Delvis opdatering: alle øvrige SharePoint-felter bevares.
+    # Efter oprettelse/genstart: hent manglende metadata fra den eksisterende sag.
+    # case_id er allerede gemt i ATS, så fejl ved opslag opretter ikke en dublet.
     acadre_data = _paakraevet_dict(box.get("acadre"), "box.acadre")
+    case_id = _paakraevet_tekst(acadre_data.get("case_id"), "box.acadre.case_id")
+    if not _normaliser_tekst(acadre_data.get("sagsnummer")) or not _normaliser_tekst(acadre_data.get("url")):
+        oplysninger = await hent_acadre_sagsoplysninger(
+            page=page,
+            session=session,
+            case_id=case_id,
+            acadre_launched=acadre_launched,
+        )
+        acadre_data["sagsnummer"] = oplysninger["case_number"]
+        acadre_data["url"] = oplysninger["case_url"]
+        _gem_box(item)
+        _log_step(step, f"Eksisterende Acadre-sag slået op. case_id={case_id}, sagsnummer={oplysninger['case_number']}")
+        acadre_launched = True
+    # Delvis opdatering: alle øvrige SharePoint-felter bevares.
     sagsnummer = _paakraevet_tekst(acadre_data.get("sagsnummer"), "box.acadre.sagsnummer")
     sagsurl = _paakraevet_tekst(acadre_data.get("url"), "box.acadre.url")
     schema = await asyncio.to_thread(

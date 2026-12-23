@@ -36,6 +36,40 @@ async def opret_acadre_sag(page, session, acadre_data, *, dry_run=True):
     return result
 
 
+async def hent_acadre_sagsoplysninger(page, session, case_id, *, acadre_launched=False):
+    """Hent sagsnummer og URL for en allerede oprettet Acadre-sag.
+
+    Ingen ny sag oprettes. Kaldes først efter at case_id er gemt i ATS.
+    """
+    from q_acadre.functionality.launch import launch_acadre
+    from q_acadre.functionality.sager import get_case_details_by_id
+
+    case_id = str(case_id or "").strip()
+    if not case_id.isdigit() or int(case_id) <= 0:
+        raise RuntimeError(f"Ugyldigt eksisterende Acadre-case_id: {case_id!r}")
+    if not acadre_launched:
+        await launch_acadre(page=page, session=session)
+
+    details = await get_case_details_by_id(
+        page=page, case_id=case_id, timeout_ms=ACADRE_TIMEOUT_MS,
+    )
+    if str(details.get("case_id") or "").strip() != case_id:
+        raise RuntimeError(f"Acadre returnerede forkert case_id for {case_id}")
+    fields = details.get("fields")
+    if not isinstance(fields, dict):
+        raise RuntimeError(f"Acadre returnerede ingen gyldige sagsfelter for {case_id}")
+    sagsnummer = str(fields.get("Sagsnummer") or "").strip()
+    if not sagsnummer:
+        raise RuntimeError(
+            f"Acadre-sag {case_id} mangler Sagsnummer på detaljesiden. "
+            f"Tilgængelige felter: {list(fields)}"
+        )
+    case_url = str(details.get("request_url") or "").strip()
+    if not case_url:
+        raise RuntimeError(f"Acadre returnerede ingen sags-URL for {case_id}")
+    return {"case_id": case_id, "case_number": sagsnummer, "case_url": case_url}
+
+
 async def afslut_acadre_sag(page, session, case_id):
     # Der findes ingen verificeret lukkeoperation i den vedlagte q-acadre.
     raise NotImplementedError(
